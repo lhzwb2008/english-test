@@ -74,6 +74,13 @@
 - 标题从 `##` 开始；该用表格就用表格
 - **不要**在讲解正文附练习答案（练习统一放 `questions`）
 - 对错对比用 `❌` / `✅`
+- **颜色只许用下面四种，禁止随机挑色。** 用内嵌 HTML，不要用 Markdown 高亮语法。
+  - 每个 `##` 大节外包一层框：`<div style="border:1px solid #E4DFF8;border-radius:12px;padding:12px 14px;margin:12px 0">` … `</div>`
+  - 节标题文字：`<span style="color:#7C5CFC">标题</span>`（只这一处紫色）
+  - 口诀整行：`<span style="color:#C48A2A">口诀：……</span>`
+  - `❌` 错句：`<span style="color:#E74C3C">❌ ……</span>`
+  - `✅` 正确句：`<span style="color:#1E8E3E">✅ ……</span>`
+  - 正文、例句中文、表格不要再上色
 - 篇幅约 700–1800 字（`exam` 可略短，`fun`/`visual` 可略长；急躁型学生偏短）
 - 输出 JSON 时须回显所用风格到字段 `explanation_style`
 - 若输入含 `trait_voice`，自检：`must_do` 是否条条落地；正文是否完全没有对学生的评价或「为什么这样讲」
@@ -213,7 +220,7 @@
   - `usage` 只写一条最核心用法：`rule` 一句话，`example_en` 一句英文，`example_zh` 是这句的中文。
   - `trap.wrong` 与 `trap.right` 各一句英文，错在同一处。不要把 ❌、✅ 写进字段。
   - 三张卡里不要写对学生性格、基础、注意力的评价。
-- `explanation_markdown` 仍按所选风格写。其中画面、用法、错例必须和三张卡一致，不要另讲一套。
+- `explanation_markdown` 仍按所选风格写。其中画面、用法、错例必须和三张卡一致，不要另讲一套。标题、口诀、错句、正确句必须带上面规定的颜色和分节框。
 - `explanation_style` 必须与输入一致（若输入已指定）
 - `type` 仅 `choice` | `blank` | `translation`
 - `choice` 必须带长度为 4 的 `options`；其它题型 `options` 为 `null`
