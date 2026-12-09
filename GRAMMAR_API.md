@@ -243,7 +243,8 @@ curl -sS -X POST 'http://101.201.237.149:8000/v1/grammar/assess' \
 | `usage` | object | token 用量 |
 | `data.knowledge_point` | string | 回显知识点 |
 | `data.explanation_style` | string | 实际使用的风格（服务端裁定后回写） |
-| `data.explanation_markdown` | string | 讲解全文（Markdown，结构随风格变化） |
+| `data.explanation_markdown` | string | 讲解全文（Markdown，结构随风格变化）。画面、用法、错例与 `explanation_blocks` 一致 |
+| `data.explanation_blocks` | array | 学生页三张固定卡，顺序为 `scene`、`usage`、`trap`。与 `explanation_style` 无关 |
 | `data.voice_adaptation_zh` | string | 有 traits 时：给系统看的写法说明，不要展示给学生 |
 | `data.voice_tags` | string[] | 有 traits 时回写：如 `teen_fun` / `short_attention` / `exam_voice` |
 | `data.questions` | array | 题目列表（题型与风格无关） |
@@ -280,6 +281,27 @@ curl -sS -X POST 'http://101.201.237.149:8000/v1/grammar/drill' \
     "knowledge_point": "everyone 与 all 的用法",
     "explanation_style": "fun",
     "explanation_markdown": "## 一、先记住一个画面\n\n**Everyone** 像「点名员」……\n",
+    "explanation_blocks": [
+      {
+        "type": "scene",
+        "title": "一、先记住一个画面",
+        "body": "Everyone 像点名员，一个一个点。",
+        "mnemonic": "everyone 后面动词用单数"
+      },
+      {
+        "type": "usage",
+        "title": "二、主角怎么用",
+        "rule": "everyone 作主语，谓语用单数。",
+        "example_en": "Everyone is here.",
+        "example_zh": "大家都到了。"
+      },
+      {
+        "type": "trap",
+        "title": "三、踩坑预警",
+        "wrong": "Everyone are here.",
+        "right": "Everyone is here."
+      }
+    ],
     "questions": [
       {
         "id": "q1",

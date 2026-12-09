@@ -609,6 +609,38 @@ router.post('/assess', async (req, res) => {
   }
 });
 
+const EXPLANATION_BLOCK_SPECS = [
+  {
+    type: 'scene',
+    title: '一、先记住一个画面',
+    fields: ['body', 'mnemonic'],
+  },
+  {
+    type: 'usage',
+    title: '二、主角怎么用',
+    fields: ['rule', 'example_en', 'example_zh'],
+  },
+  {
+    type: 'trap',
+    title: '三、踩坑预警',
+    fields: ['wrong', 'right'],
+  },
+];
+
+/** 学生页固定三张卡。标题以服务端为准，缺字段补空串。 */
+function normalizeExplanationBlocks(raw) {
+  const list = Array.isArray(raw) ? raw : [];
+  return EXPLANATION_BLOCK_SPECS.map((spec) => {
+    const found =
+      list.find((block) => block && block.type === spec.type) || {};
+    const out = { type: spec.type, title: spec.title };
+    for (const field of spec.fields) {
+      out[field] = typeof found[field] === 'string' ? found[field].trim() : '';
+    }
+    return out;
+  });
+}
+
 /**
  * POST /v1/grammar/drill
  * 知识点 + 学生情况 → 讲解 + 结构化出题
@@ -688,6 +720,7 @@ router.post('/drill', async (req, res) => {
     });
     const data = parseJsonFromModel(fullText);
     data.explanation_style = explanationStyle;
+    data.explanation_blocks = normalizeExplanationBlocks(data.explanation_blocks);
     if (traitVoice) {
       data.voice_tags = traitVoice.tags;
     }

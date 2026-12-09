@@ -156,6 +156,27 @@
   "explanation_style": "logical|fun|visual|exam",
   "voice_adaptation_zh": "有 trait_voice 时必填，仅系统可见：一句话写清写法，禁止评价学生；无则空串。不得抄进 explanation_markdown",
   "explanation_markdown": "讲解 Markdown 全文，换行用 \\n",
+  "explanation_blocks": [
+    {
+      "type": "scene",
+      "title": "一、先记住一个画面",
+      "body": "一段画面说明，给学生看",
+      "mnemonic": "口诀一句，不要带「口诀：」前缀"
+    },
+    {
+      "type": "usage",
+      "title": "二、主角怎么用",
+      "rule": "这一条用法规则",
+      "example_en": "一句英文例句",
+      "example_zh": "这句英文的中文"
+    },
+    {
+      "type": "trap",
+      "title": "三、踩坑预警",
+      "wrong": "一句错误英文，不要带 ❌",
+      "right": "对应的正确英文，不要带 ✅"
+    }
+  ],
   "questions": [
     {
       "id": "q1",
@@ -187,9 +208,15 @@
 
 字段约束：
 
+- **`explanation_blocks` 固定三张卡，与 `explanation_style` 无关。** 顺序必须是 `scene`、`usage`、`trap`，`title` 用上面的固定标题。学生页按这三张卡渲染，不要增删类型。
+  - `scene.body` 用画面把规则讲明白；`scene.mnemonic` 是一句能背的口诀。
+  - `usage` 只写一条最核心用法：`rule` 一句话，`example_en` 一句英文，`example_zh` 是这句的中文。
+  - `trap.wrong` 与 `trap.right` 各一句英文，错在同一处。不要把 ❌、✅ 写进字段。
+  - 三张卡里不要写对学生性格、基础、注意力的评价。
+- `explanation_markdown` 仍按所选风格写。其中画面、用法、错例必须和三张卡一致，不要另讲一套。
 - `explanation_style` 必须与输入一致（若输入已指定）
 - `type` 仅 `choice` | `blank` | `translation`
 - `choice` 必须带长度为 4 的 `options`；其它题型 `options` 为 `null`
 - `answer` / `explanation` 必填且非空
 
-输出前自检：合法 JSON；讲解结构匹配所选风格；知识点要点未因风格缩水；有 `material` 时题目难度与其 CEFR 一致（Think 2 不得出成 Kids Box）；有 `trait_voice` 时 `must_do` 已落地且 `voice_adaptation_zh` 非空；讲解与题目里没有「我知道你」「你性格」「基础弱」「走神」「个性化」等对学生的评价。
+输出前自检：合法 JSON；`explanation_blocks` 恰好三张且顺序为 scene、usage、trap；讲解结构匹配所选风格；知识点要点未因风格缩水；有 `material` 时题目难度与其 CEFR 一致（Think 2 不得出成 Kids Box）；有 `trait_voice` 时 `must_do` 已落地且 `voice_adaptation_zh` 非空；讲解与题目里没有「我知道你」「你性格」「基础弱」「走神」「个性化」等对学生的评价。
