@@ -12,6 +12,7 @@ const FONT_CANDIDATES = [
   '/Library/Fonts/Arial Unicode.ttf',
   '/usr/share/fonts/truetype/wqy/wqy-microhei.ttc',
   '/usr/share/fonts/truetype/wqy/wqy-microhei.ttf',
+  '/usr/share/fonts/wqy-microhei/wqy-microhei.ttc',
   '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
   '/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc',
 ].filter(Boolean);

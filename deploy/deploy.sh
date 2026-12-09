@@ -106,7 +106,9 @@ else
         ;;
       dnf|yum)
         $SUDO "$PKG_MANAGER" install -y ffmpeg wqy-microhei-fonts || \
-          warn "yum/dnf 安装 ffmpeg 失败，请手动安装后重试口播视频接口。"
+          warn "yum/dnf 安装 ffmpeg 失败。若已手动安装 /usr/local/bin/ffmpeg 可忽略。"
+        $SUDO "$PKG_MANAGER" install -y wqy-microhei-fonts || \
+          warn "未安装文泉驿微米黑，讲解画面中文可能无法显示。"
         ;;
     esac
   fi
