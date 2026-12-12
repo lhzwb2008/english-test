@@ -168,7 +168,29 @@ export function normalizeAnswer(bot, text) {
 }
 
 /**
- * 调模型并返回规整后的答案。
+ * 检查固定 JSON 输出是否缺必填字段（模型偶发写完前半截就结束，如讲解漏掉 tts_script_zh）。
+ * @returns {string | null} 缺失说明；通过返回 null
+ */
+function missingFields(bot, content) {
+  const required = bot.required_fields;
+  if (bot.output !== 'json' || !Array.isArray(required) || !required.length) return null;
+  let obj;
+  try {
+    obj = JSON.parse(content);
+  } catch {
+    return '输出不是合法 JSON';
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return '输出不是 JSON 对象';
+  const missing = required.filter((k) => {
+    const v = obj[k];
+    return v == null || (typeof v === 'string' && !v.trim()) || (Array.isArray(v) && !v.length);
+  });
+  return missing.length ? `缺少字段 ${missing.join(', ')}` : null;
+}
+
+/**
+ * 调模型并返回规整后的答案。固定 JSON 的 bot 若缺必填字段，自动重试（最多 1 次），
+ * 重试后仍缺则原样返回，由调用方按原有契约处理。流式场景只在首轮推送 delta。
  * @param {{
  *   bot: any,
  *   messages: object[],
@@ -176,17 +198,34 @@ export function normalizeAnswer(bot, text) {
  * }} p
  */
 export async function runTextChat({ bot, messages, onDelta }) {
-  const { fullText, usage } = await streamQwenChat({
-    model: bot.model,
-    messages,
-    enableThinking: bot.enable_thinking === true,
-    reasoningEffort: bot.reasoning_effort,
-    jsonMode: bot.json_mode === true,
-    temperature: bot.temperature,
-    onDelta,
-  });
-  if (!fullText.trim()) throw new Error('模型返回为空');
-  return { content: normalizeAnswer(bot, fullText), usage };
+  let totalUsage = null;
+  let last = null;
+  const maxTry = Array.isArray(bot.required_fields) && bot.required_fields.length ? 2 : 1;
+  for (let attempt = 1; attempt <= maxTry; attempt += 1) {
+    const { fullText, usage } = await streamQwenChat({
+      model: bot.model,
+      messages,
+      enableThinking: bot.enable_thinking === true,
+      reasoningEffort: bot.reasoning_effort,
+      jsonMode: bot.json_mode === true,
+      temperature: bot.temperature,
+      onDelta: attempt === 1 ? onDelta : undefined,
+    });
+    if (!fullText.trim()) throw new Error('模型返回为空');
+    if (usage) {
+      totalUsage = {
+        prompt_tokens: (totalUsage?.prompt_tokens ?? 0) + (usage.prompt_tokens ?? 0),
+        completion_tokens: (totalUsage?.completion_tokens ?? 0) + (usage.completion_tokens ?? 0),
+        total_tokens: (totalUsage?.total_tokens ?? 0) + (usage.total_tokens ?? 0),
+      };
+    }
+    const content = normalizeAnswer(bot, fullText);
+    last = content;
+    const problem = missingFields(bot, content);
+    if (!problem) return { content, usage: totalUsage };
+    console.warn(`[text-chat] ${bot.bot_id} 第 ${attempt}/${maxTry} 次输出${problem}`);
+  }
+  return { content: last, usage: totalUsage };
 }
 
 export function mapUsage(usage) {

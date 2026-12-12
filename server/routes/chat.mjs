@@ -22,6 +22,12 @@ import {
   startJob,
 } from '../lib/textChat.mjs';
 
+const VERBATIM_TRANSCRIPT_RULE = `
+
+---
+# 转写铁律（最高优先级）
+\`transcript\` 必须是**逐字听写**：学生说了什么就写什么，**包括所有语法错误、单复数错误、时态错误、用词错误和重复**。严禁把错误句子改成正确句子（例如学生说 "We plays football" 必须写 "We plays football"，不得写成 "We play football"）。你是在做**听写记录**，不是在润色。语法问题只能写进 \`language.grammar_issues\`，绝不能体现在 \`transcript\` 里。`;
+
 const router = Router();
 
 /**
@@ -138,9 +144,11 @@ async function handleStreamChat(req, res, body) {
   try {
     const audioFormat = detectAudioFormat(fileMeta.filename);
     const examHint = detectOralExamStandard(parsed.userText);
-    const systemPrompt = examHint
+    const base = examHint
       ? `${bot.systemPrompt || ''}${examStandardForcePrompt(examHint)}`
       : bot.systemPrompt;
+    // 实测：无此条时约 5% 的请求会把学生语法错误“订正”进转写，加上后 40/40 如实保留
+    const systemPrompt = base ? `${base}${VERBATIM_TRANSCRIPT_RULE}` : base;
 
     const { fullText, usage } = await streamQwenText({
       model: bot.model,

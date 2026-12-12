@@ -2,10 +2,10 @@
   "defaults": {
     "QWEN_ORAL_MODEL": "qwen3.8-omni-flash",
     "QWEN_UNIVERSAL_MODEL": "qwen3.8-omni-flash",
-    "QWEN_PLAN_MODEL": "qwen4-max",
-    "QWEN_IMAGE_MODEL": "qwen4-max",
-    "QWEN_KNOWLEDGE_MODEL": "qwen4-max",
-    "QWEN_UNIVERSAL_TEXT_MODEL": "qwen4-max"
+    "QWEN_PLAN_MODEL": "qwen4-35b-a3b",
+    "QWEN_IMAGE_MODEL": "qwen4-35b-a3b",
+    "QWEN_KNOWLEDGE_MODEL": "qwen4-35b-a3b",
+    "QWEN_UNIVERSAL_TEXT_MODEL": "qwen4-35b-a3b"
   },
   "bots": [
     {
@@ -37,8 +37,7 @@
       "output": "json",
       "enable_thinking": true,
       "temperature": 0.2,
-      "reasoning_effort": "low",
-      "json_mode": true
+      "reasoning_effort": "low"
     },
     {
       "name": "英语学习-图片批改(Qwen)",
@@ -51,7 +50,7 @@
       "prompt_file": "coze/prompts/image-homework.md",
       "model_env": "QWEN_IMAGE_MODEL",
       "output": "json",
-      "enable_thinking": true,
+      "enable_thinking": false,
       "temperature": 0.1,
       "reasoning_effort": "low",
       "json_mode": true
@@ -69,7 +68,12 @@
       "output": "json",
       "enable_thinking": true,
       "temperature": 0.5,
-      "reasoning_effort": "low"
+      "reasoning_effort": "low",
+      "required_fields": [
+        "knowledge_point",
+        "explanation_markdown",
+        "tts_script_zh"
+      ]
     },
     {
       "name": "万能模型-文本(Qwen)",

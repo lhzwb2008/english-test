@@ -23,7 +23,7 @@ export function loadPrompt(filename) {
  * @returns {string}
  */
 export function textModel() {
-  return process.env.QWEN_TEXT_MODEL || 'qwen4-max';
+  return process.env.QWEN_TEXT_MODEL || 'qwen4-35b-a3b';
 }
 
 /**
