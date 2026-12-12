@@ -180,6 +180,8 @@ export async function runTextChat({ bot, messages, onDelta }) {
     model: bot.model,
     messages,
     enableThinking: bot.enable_thinking === true,
+    reasoningEffort: bot.reasoning_effort,
+    jsonMode: bot.json_mode === true,
     temperature: bot.temperature,
     onDelta,
   });

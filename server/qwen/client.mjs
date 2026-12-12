@@ -59,6 +59,11 @@ export async function streamQwenText(params) {
     modalities: ['text'],
     stream: true,
     stream_options: { include_usage: true },
+    // qwen3.8-omni 默认开思考：实测评分无提升、耗时翻倍，显式关闭
+    enable_thinking: false,
+    // 默认温度下约 25% 的请求会把学生的语法错误“订正”进转写（We plays → We play），
+    // 低温后 8/8 如实保留。口语评测必须如实转写。
+    temperature: Number(process.env.QWEN_AUDIO_TEMPERATURE ?? 0.2),
   });
 
   let fullText = '';
@@ -78,53 +83,37 @@ export async function streamQwenText(params) {
 }
 
 /**
- * 调用文本 Qwen（非 Omni），一次性返回完整文本。
+ * 调用文本 Qwen（非 Omni），一次性返回完整文本。内部走流式（带重试），
+ * 避免思考模式下长时间无响应。
  * @param {{
  *   model: string,
  *   systemPrompt?: string | null,
  *   userText: string,
  *   json?: boolean,
  *   temperature?: number,
+ *   maxTokens?: number,
+ *   timeoutMs?: number,
+ *   enableThinking?: boolean,
+ *   reasoningEffort?: 'low' | 'high' | 'xhigh',
  * }} params
  */
 export async function completeQwenText(params) {
-  const openai = getClient();
-
   /** @type {import('openai').ChatCompletionMessageParam[]} */
   const messages = [];
   if (params.systemPrompt) {
     messages.push({ role: 'system', content: params.systemPrompt });
   }
   messages.push({ role: 'user', content: params.userText });
-
-  /** @type {import('openai').ChatCompletionCreateParamsNonStreaming} */
-  const body = {
+  return streamQwenChat({
     model: params.model,
     messages,
     temperature: params.temperature ?? 0.4,
-  };
-  if (params.json) {
-    body.response_format = { type: 'json_object' };
-  }
-  if (params.maxTokens) {
-    body.max_tokens = params.maxTokens;
-  } else {
-    body.max_tokens = 4096;
-  }
-  // qwen3 默认可能开思考链，非流式会空等数分钟。两处都关，兼容不同网关字段。
-  body.enable_thinking = false;
-  body.extra_body = { enable_thinking: false };
-
-  const timeoutMs = Number(
-    params.timeoutMs || process.env.QWEN_TIMEOUT_MS || 180_000,
-  );
-  const completion = await openai.chat.completions.create(body, {
-    timeout: timeoutMs,
-    maxRetries: 0,
-    signal: AbortSignal.timeout(timeoutMs),
+    jsonMode: params.json,
+    enableThinking: params.enableThinking,
+    reasoningEffort: params.reasoningEffort,
+    maxTokens: params.maxTokens || 16_384,
+    timeoutMs: params.timeoutMs || Number(process.env.QWEN_TIMEOUT_MS || 300_000),
   });
-  const fullText = completion.choices?.[0]?.message?.content ?? '';
-  return { fullText, usage: completion.usage ?? null };
 }
 
 const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
@@ -136,6 +125,8 @@ const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
  *   model: string,
  *   messages: import('openai').ChatCompletionMessageParam[],
  *   enableThinking?: boolean,
+ *   reasoningEffort?: 'low' | 'high' | 'xhigh',
+ *   jsonMode?: boolean,
  *   temperature?: number,
  *   maxTokens?: number,
  *   timeoutMs?: number,
@@ -156,6 +147,10 @@ export async function streamQwenChat(params) {
     enable_thinking: params.enableThinking === true,
   };
   if (typeof params.temperature === 'number') body.temperature = params.temperature;
+  if (params.enableThinking && params.reasoningEffort) {
+    body.reasoning_effort = params.reasoningEffort;
+  }
+  if (params.jsonMode) body.response_format = { type: 'json_object' };
 
   for (let attempt = 0; ; attempt += 1) {
     let fullText = '';

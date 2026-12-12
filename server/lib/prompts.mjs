@@ -23,7 +23,18 @@ export function loadPrompt(filename) {
  * @returns {string}
  */
 export function textModel() {
-  return process.env.QWEN_TEXT_MODEL || 'qwen3.8-max';
+  return process.env.QWEN_TEXT_MODEL || 'qwen4-max';
+}
+
+/**
+ * 语法接口 / 视频分镜用的思考设置。实测 Qwen4 关思考时长 JSON 合格率只有约 1/3，
+ * 开 low 后全部合格。QWEN_TEXT_REASONING_EFFORT=off 可关闭（换回不支持该参数的旧模型时用）。
+ * @returns {{ enableThinking: boolean, reasoningEffort?: 'low' | 'high' | 'xhigh' }}
+ */
+export function textThinking() {
+  const v = (process.env.QWEN_TEXT_REASONING_EFFORT || 'low').toLowerCase();
+  if (v === 'off' || v === '0' || v === 'false') return { enableThinking: false };
+  return { enableThinking: true, reasoningEffort: v };
 }
 
 /**

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { Router } from 'express';
 import { completeQwenText } from '../qwen/client.mjs';
 import { parseJsonFromModel } from '../lib/jsonParse.mjs';
-import { buildUserPayload, loadPrompt, textModel } from '../lib/prompts.mjs';
+import { buildUserPayload, loadPrompt, textModel, textThinking } from '../lib/prompts.mjs';
 import { PET_SKILL_TABLES, scorePetTest } from '../lib/petScoring.mjs';
 import {
   normalizeMaterialFields,
@@ -582,6 +582,7 @@ router.post('/assess', async (req, res) => {
       userText,
       json: true,
       temperature: 0.3,
+      ...textThinking(),
     });
     const data = parseJsonFromModel(fullText);
     if (unitReview.pet_score_report) {
@@ -717,6 +718,7 @@ router.post('/drill', async (req, res) => {
       userText,
       json: true,
       temperature: 0.4,
+      ...textThinking(),
     });
     const data = parseJsonFromModel(fullText);
     data.explanation_style = explanationStyle;

@@ -23,7 +23,7 @@ export function getBot(botId) {
   const defaultModel =
     registry.defaults?.[modelEnv] ||
     process.env[modelEnv] ||
-    'qwen3.5-omni-flash';
+    'qwen3.8-omni-flash';
   const model = process.env[modelEnv] || defaultModel;
   let systemPrompt = null;
   if (bot.engine === 'fixed-prompt' && bot.prompt_file) {

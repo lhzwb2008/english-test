@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { completeQwenText } from '../qwen/client.mjs';
 import { parseJsonFromModel } from './jsonParse.mjs';
-import { buildUserPayload, loadPrompt, textModel } from './prompts.mjs';
+import { buildUserPayload, loadPrompt, textModel, textThinking } from './prompts.mjs';
 import { synthesizeToFile, ttsRate, ttsVoice } from './bailianTts.mjs';
 import { sceneToSvg } from './homeworkScenes.mjs';
 import { renderSvgToPng } from './svgRender.mjs';
@@ -157,6 +157,7 @@ async function buildStoryboard(input, title) {
         userText: buildUserPayload(fields),
         json: true,
         temperature: attempt === 1 ? 0.2 : 0.32,
+        ...textThinking(),
       });
       const parsed = parseJsonFromModel(fullText);
       const emptyN = countEmptyRawNarration(parsed);

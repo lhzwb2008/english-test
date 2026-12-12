@@ -1,7 +1,7 @@
 {
   "defaults": {
-    "QWEN_ORAL_MODEL": "qwen3.5-omni-flash",
-    "QWEN_UNIVERSAL_MODEL": "qwen3.5-omni-flash",
+    "QWEN_ORAL_MODEL": "qwen3.8-omni-flash",
+    "QWEN_UNIVERSAL_MODEL": "qwen3.8-omni-flash",
     "QWEN_PLAN_MODEL": "qwen4-max",
     "QWEN_IMAGE_MODEL": "qwen4-max",
     "QWEN_KNOWLEDGE_MODEL": "qwen4-max",
@@ -11,7 +11,9 @@
     {
       "name": "英语学习-口语批改(Qwen)",
       "bot_id": "qwen-oral-v1",
-      "aliases": ["7627028747031642150"],
+      "aliases": [
+        "7627028747031642150"
+      ],
       "engine": "fixed-prompt",
       "prompt_file": "coze/prompts/oral-homework.md",
       "model_env": "QWEN_ORAL_MODEL"
@@ -25,47 +27,61 @@
     {
       "name": "英语学习-计划生成(Qwen)",
       "bot_id": "qwen-plan-v1",
-      "aliases": ["7627028738093596712"],
+      "aliases": [
+        "7627028738093596712"
+      ],
       "runtime": "text",
       "engine": "fixed-prompt",
       "prompt_file": "coze/prompts/learning-plan.md",
       "model_env": "QWEN_PLAN_MODEL",
       "output": "json",
       "enable_thinking": true,
-      "temperature": 0.2
+      "temperature": 0.2,
+      "reasoning_effort": "low",
+      "json_mode": true
     },
     {
       "name": "英语学习-图片批改(Qwen)",
       "bot_id": "qwen-image-homework-v1",
-      "aliases": ["7627028840921219091"],
+      "aliases": [
+        "7627028840921219091"
+      ],
       "runtime": "text",
       "engine": "fixed-prompt",
       "prompt_file": "coze/prompts/image-homework.md",
       "model_env": "QWEN_IMAGE_MODEL",
       "output": "json",
       "enable_thinking": true,
-      "temperature": 0.1
+      "temperature": 0.1,
+      "reasoning_effort": "low",
+      "json_mode": true
     },
     {
       "name": "英语学习-知识点讲解(Qwen)",
       "bot_id": "qwen-knowledge-v1",
-      "aliases": ["7638556864866795539"],
+      "aliases": [
+        "7638556864866795539"
+      ],
       "runtime": "text",
       "engine": "fixed-prompt",
       "prompt_file": "coze/prompts/knowledge-explainer.md",
       "model_env": "QWEN_KNOWLEDGE_MODEL",
       "output": "json",
-      "enable_thinking": false,
-      "temperature": 0.5
+      "enable_thinking": true,
+      "temperature": 0.5,
+      "reasoning_effort": "low"
     },
     {
       "name": "万能模型-文本(Qwen)",
       "bot_id": "qwen-universal-text-v1",
-      "aliases": ["7638850155068391439"],
+      "aliases": [
+        "7638850155068391439"
+      ],
       "runtime": "text",
       "engine": "freeform",
       "model_env": "QWEN_UNIVERSAL_TEXT_MODEL",
-      "enable_thinking": false
+      "enable_thinking": true,
+      "reasoning_effort": "low"
     }
   ]
 }

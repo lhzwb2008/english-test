@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
-import { listBots } from './qwen/botRegistry.mjs';
+import { getBot, listBots } from './qwen/botRegistry.mjs';
+import { textModel } from './lib/prompts.mjs';
 import filesRouter from './routes/files.mjs';
 import chatRouter from './routes/chat.mjs';
 import grammarRouter from './routes/grammar.mjs';
@@ -21,7 +22,11 @@ app.get('/health', (_req, res) => {
   res.json({
     status: 'ok',
     provider: 'qwen-omni-proxy',
-    bots: listBots().map((b) => ({ name: b.name, bot_id: b.bot_id })),
+    bots: listBots().map((b) => ({
+      name: b.name,
+      bot_id: b.bot_id,
+      model: getBot(b.bot_id)?.model,
+    })),
     endpoints: [
       'POST /v1/files/upload',
       'POST /v3/chat',
@@ -32,7 +37,7 @@ app.get('/health', (_req, res) => {
       'GET /v1/grammar/video/:jobId/file',
       'POST /v1/request-logs/ingest  (图片批改等 Coze 请求副本)',
     ],
-    text_model: process.env.QWEN_TEXT_MODEL || 'qwen3.8-max',
+    text_model: textModel(),
   });
 });
 
@@ -48,10 +53,10 @@ app.use((_req, res) => {
 app.listen(port, () => {
   console.log(`[qwen-proxy] listening on http://127.0.0.1:${port}`);
   console.log('[qwen-proxy] bots:', listBots().map((b) => b.bot_id).join(', '));
-  console.log(
-    '[qwen-proxy] text model:',
-    process.env.QWEN_TEXT_MODEL || 'qwen3.8-max',
-  );
+  console.log('[qwen-proxy] text model:', textModel());
+  for (const b of listBots()) {
+    console.log(`[qwen-proxy] ${b.bot_id} -> ${getBot(b.bot_id)?.model}`);
+  }
   pruneOldLogs();
   const base =
     process.env.PUBLIC_BASE_URL || `http://127.0.0.1:${port}`;
