@@ -32,8 +32,6 @@ const WORK_ROOT =
  * @property {string} work_dir
  */
 
-/** @type {Map<string, VideoJob>} */
-const memory = new Map();
 
 function ensureDirs() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -45,12 +43,16 @@ function jobPath(jobId) {
 }
 
 /**
+ * 原子写：先写临时文件再 rename，读方（API 进程轮询）不会读到写了一半的 JSON。
+ * 任务状态只以磁盘为准（不再缓存在内存），因为 API 进程与视频 worker 进程会各自读写。
  * @param {VideoJob} job
  */
 function persist(job) {
   ensureDirs();
-  fs.writeFileSync(jobPath(job.job_id), JSON.stringify(job, null, 2));
-  memory.set(job.job_id, job);
+  const dest = jobPath(job.job_id);
+  const tmp = `${dest}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(job, null, 2));
+  fs.renameSync(tmp, dest);
 }
 
 /**
@@ -58,16 +60,18 @@ function persist(job) {
  * @returns {VideoJob | null}
  */
 export function getJob(jobId) {
-  if (memory.has(jobId)) return memory.get(jobId);
+  // job_id 由本服务生成（vid_ + 十六进制）；拒绝其它形态，避免被拼成目录外路径
+  if (!/^vid_[a-f0-9]{8,40}$/.test(String(jobId))) return null;
   const p = jobPath(jobId);
-  if (!fs.existsSync(p)) return null;
-  try {
-    const job = JSON.parse(fs.readFileSync(p, 'utf8'));
-    memory.set(jobId, job);
-    return job;
-  } catch {
-    return null;
+  // 极小概率读到 rename 瞬间的空档，重试一次
+  for (let i = 0; i < 2; i += 1) {
+    try {
+      return JSON.parse(fs.readFileSync(p, 'utf8'));
+    } catch (err) {
+      if (err?.code === 'ENOENT') return null;
+    }
   }
+  return null;
 }
 
 /**

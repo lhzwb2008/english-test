@@ -6,7 +6,7 @@ import filesRouter from './routes/files.mjs';
 import chatRouter from './routes/chat.mjs';
 import grammarRouter from './routes/grammar.mjs';
 import requestLogsRouter from './routes/requestLogs.mjs';
-import { resumeInterruptedJobs } from './lib/grammarVideoPipeline.mjs';
+import { killVideoWorkers, resumeInterruptedJobs } from './lib/grammarVideoPipeline.mjs';
 import { requestLogMiddleware, pruneOldLogs } from './lib/requestLog.mjs';
 
 const app = express();
@@ -62,3 +62,12 @@ app.listen(port, () => {
     process.env.PUBLIC_BASE_URL || `http://127.0.0.1:${port}`;
   resumeInterruptedJobs(base);
 });
+
+// pm2 restart / 部署时会发 SIGINT/SIGTERM：先清掉视频 worker 再退出，避免孤儿进程
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  process.on(sig, () => {
+    killVideoWorkers();
+    process.exit(0);
+  });
+}
+process.on('exit', killVideoWorkers);

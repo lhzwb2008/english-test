@@ -2,6 +2,7 @@
  * 错题讲解视频：分镜 JSON → 模板 PNG → 中英分轨 TTS → ffmpeg → OSS
  */
 import fs from 'node:fs';
+import { fork } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { completeQwenText } from '../qwen/client.mjs';
@@ -25,7 +26,6 @@ import {
 
 /** @type {string[]} */
 const queue = [];
-let running = false;
 let resumed = false;
 
 /**
@@ -78,25 +78,102 @@ export function enqueueVideoJob(jobId, publicBaseUrl) {
   kick();
 }
 
-function kick() {
-  if (running) return;
-  const next = queue.shift();
-  if (!next) return;
-  running = true;
-  const { jobId, publicBaseUrl } = JSON.parse(next);
-  runPipeline(jobId, publicBaseUrl)
-    .catch((err) => {
-      console.error('[homework-video] job failed', jobId, err);
-      updateJob(jobId, {
-        status: 'failed',
-        error: err?.message || String(err),
-        finished_at: new Date().toISOString(),
-      });
-    })
-    .finally(() => {
-      running = false;
-      kick();
+/** 并发上限，默认 1（沿用原有串行行为；TTS 并发限制未验证，不擅自放大） */
+function maxConcurrent() {
+  return Math.max(1, Number(process.env.VIDEO_WORKER_CONCURRENCY || 1));
+}
+let activeCount = 0;
+/** @type {Set<import('node:child_process').ChildProcess>} */
+const workers = new Set();
+
+/** 进程退出时杀掉所有 worker，避免 pm2 restart 留下孤儿进程（会和恢复出的新 worker 同写一个任务目录） */
+export function killVideoWorkers() {
+  for (const w of workers) {
+    try {
+      w.kill('SIGKILL');
+    } catch {
+      /* 已退出 */
+    }
+  }
+  workers.clear();
+}
+
+/**
+ * VIDEO_WORKER_MODE=inline 时回退到旧行为（在 API 进程内执行，会阻塞事件循环）。
+ * 默认 process：每个任务 fork 独立子进程。
+ */
+function useInline() {
+  return (process.env.VIDEO_WORKER_MODE || 'process').toLowerCase() === 'inline';
+}
+
+const WORKER_PATH = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../workers/videoWorker.mjs',
+);
+// 单个任务的最长运行时间，超时视为卡死并终止（正常 2~3 分钟）
+const JOB_TIMEOUT_MS = () => Number(process.env.VIDEO_JOB_TIMEOUT_MS || 15 * 60_000);
+
+/** 子进程执行一个任务；失败（含崩溃、被杀、超时）一律 reject。 */
+function runInWorker(jobId, publicBaseUrl) {
+  return new Promise((resolve, reject) => {
+    const child = fork(WORKER_PATH, [], {
+      stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     });
+    workers.add(child);
+    let reportedError = null;
+    let settled = false;
+    const finish = (fn, arg) => {
+      if (settled) return;
+      settled = true;
+      workers.delete(child);
+      clearTimeout(timer);
+      fn(arg);
+    };
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      finish(reject, new Error(`视频生成超时（>${Math.round(JOB_TIMEOUT_MS() / 1000)} 秒）`));
+    }, JOB_TIMEOUT_MS());
+    child.on('message', (m) => {
+      if (m?.type === 'error') reportedError = m.message;
+    });
+    child.on('error', (err) => finish(reject, err));
+    child.on('exit', (code, signal) => {
+      if (code === 0) return finish(resolve);
+      finish(
+        reject,
+        new Error(
+          reportedError ||
+            `视频 worker 异常退出（code=${code}${signal ? `, signal=${signal}` : ''}）`,
+        ),
+      );
+    });
+    child.send({ jobId, publicBaseUrl });
+  });
+}
+
+function kick() {
+  while (activeCount < maxConcurrent()) {
+    const next = queue.shift();
+    if (!next) return;
+    activeCount += 1;
+    const { jobId, publicBaseUrl } = JSON.parse(next);
+    const exec = useInline()
+      ? runPipeline(jobId, publicBaseUrl)
+      : runInWorker(jobId, publicBaseUrl);
+    exec
+      .catch((err) => {
+        console.error('[homework-video] job failed', jobId, err?.message || err);
+        updateJob(jobId, {
+          status: 'failed',
+          error: err?.message || String(err),
+          finished_at: new Date().toISOString(),
+        });
+      })
+      .finally(() => {
+        activeCount -= 1;
+        kick();
+      });
+  }
 }
 
 export function runHomeworkVideoJob(jobId, publicBaseUrl = '') {
