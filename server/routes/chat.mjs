@@ -10,6 +10,17 @@ import {
   examStandardForcePrompt,
 } from '../lib/oralExamEnrich.mjs';
 import { setRequestLogExtra } from '../lib/requestLog.mjs';
+import {
+  ChatInputError,
+  answerMessages,
+  buildChatMessages,
+  chatView,
+  getJob,
+  logTextChat,
+  mapUsage as mapTextUsage,
+  runTextChat,
+  startJob,
+} from '../lib/textChat.mjs';
 
 const router = Router();
 
@@ -216,9 +227,151 @@ async function handleStreamChat(req, res, body) {
   }
 }
 
+function sendChatError(res, err) {
+  if (err instanceof ChatInputError) {
+    return res.status(err.status).json({ code: err.code, msg: err.message });
+  }
+  return res.status(500).json({ code: 5000, msg: err?.message || '内部错误' });
+}
+
+/** 文本 / 图片 bot：stream:true 走 SSE，stream:false 走异步任务 + 轮询。 */
+async function handleTextChat(req, res, body, bot) {
+  let built;
+  try {
+    built = buildChatMessages(body.additional_messages, bot.systemPrompt);
+  } catch (err) {
+    return sendChatError(res, err);
+  }
+  const conversationId =
+    req.query.conversation_id || body.conversation_id || genId('conv_');
+  const botId = body.bot_id;
+
+  if (body.stream !== true) {
+    const job = startJob({
+      bot,
+      botId,
+      conversationId,
+      messages: built.messages,
+      userText: built.userText,
+      images: built.images,
+    });
+    setRequestLogExtra(req, { kind: 'text_chat_create', bot_id: botId, chat_id: job.id });
+    return res.json({ code: 0, msg: '', data: chatView(job) });
+  }
+
+  const chatId = genId('chat_');
+  const messageId = genId('msg_');
+  const createdAt = nowUnix();
+  const startedAt = Date.now();
+  const chatBase = {
+    id: chatId,
+    conversation_id: conversationId,
+    bot_id: botId,
+    created_at: createdAt,
+  };
+  initSse(res);
+  writeSseEvent(res, 'conversation.chat.created', { ...chatBase, status: 'created' });
+  writeSseEvent(res, 'conversation.chat.in_progress', { ...chatBase, status: 'in_progress' });
+  const msgBase = {
+    id: messageId,
+    conversation_id: conversationId,
+    bot_id: botId,
+    chat_id: chatId,
+    role: 'assistant',
+    type: 'answer',
+    content_type: 'text',
+    created_at: createdAt,
+  };
+  try {
+    const { content, usage } = await runTextChat({
+      bot,
+      messages: built.messages,
+      onDelta: (delta) => {
+        writeSseEvent(res, 'conversation.message.delta', {
+          ...msgBase,
+          content: delta,
+          updated_at: nowUnix(),
+        });
+      },
+    });
+    logTextChat({
+      bot,
+      botId,
+      userText: built.userText,
+      images: built.images,
+      answer: content,
+      usage,
+      startedAt,
+    });
+    writeSseEvent(res, 'conversation.message.completed', {
+      ...msgBase,
+      content,
+      updated_at: nowUnix(),
+    });
+    writeSseEvent(res, 'conversation.chat.completed', {
+      ...chatBase,
+      status: 'completed',
+      completed_at: nowUnix(),
+      usage: mapTextUsage(usage),
+    });
+    writeSseEvent(res, 'done', '[DONE]');
+    res.end();
+  } catch (err) {
+    console.error('[text-chat stream error]', botId, err);
+    const msg = err?.message || 'Qwen 调用失败';
+    logTextChat({
+      bot,
+      botId,
+      userText: built.userText,
+      images: built.images,
+      answer: '',
+      error: msg,
+      startedAt,
+    });
+    writeSseEvent(res, 'conversation.chat.failed', {
+      ...chatBase,
+      status: 'failed',
+      last_error: { code: 5000, msg },
+    });
+    writeSseEvent(res, 'error', { code: 5000, msg });
+    writeSseEvent(res, 'done', '[DONE]');
+    res.end();
+  }
+}
+
+function findJob(req, res) {
+  const job = getJob(String(req.query.chat_id || ''));
+  if (!job) {
+    res.status(404).json({
+      code: 4000,
+      msg: 'chat_id 不存在或已过期（代理重启或超过保留时间）',
+    });
+    return null;
+  }
+  return job;
+}
+
+// SDK createAndPoll 轮询用：POST /v3/chat/retrieve、GET /v3/chat/message/list
+router.all('/retrieve', (req, res) => {
+  const job = findJob(req, res);
+  if (job) res.json({ code: 0, msg: '', data: chatView(job) });
+});
+router.get('/message/list', (req, res) => {
+  const job = findJob(req, res);
+  if (job) res.json({ code: 0, msg: '', data: answerMessages(job) });
+});
+
 router.post('/', async (req, res) => {
   const body = req.body || {};
   const { stream, additional_messages: additionalMessages } = body;
+
+  const matched = getBot(body.bot_id);
+  if (!matched) {
+    return res.status(404).json({ code: 4200, msg: `未知 bot_id: ${body.bot_id}` });
+  }
+  if (matched.runtime === 'text') {
+    return handleTextChat(req, res, body, matched);
+  }
 
   let hasAudio = false;
   try {

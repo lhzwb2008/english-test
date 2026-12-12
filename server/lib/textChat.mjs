@@ -1,0 +1,331 @@
+/**
+ * 文本 / 图片类 bot（学习计划、图片批改、知识点讲解、万能文本）的对话逻辑。
+ * 对外协议与 Coze Chat v3 一致：
+ *   - stream:true  → SSE
+ *   - stream:false → POST /v3/chat 立即返回 in_progress，客户端轮询
+ *                    /v3/chat/retrieve 与 /v3/chat/message/list（即 SDK 的 createAndPoll）
+ */
+import { streamQwenChat } from '../qwen/client.mjs';
+import { getFile } from './fileStore.mjs';
+import { genId, nowUnix } from './ids.mjs';
+import { parseJsonFromModel } from './jsonParse.mjs';
+import { writeHomeworkSample } from './requestLog.mjs';
+
+export class ChatInputError extends Error {
+  /**
+   * @param {number} status HTTP 状态码
+   * @param {number} code Coze 风格业务码
+   * @param {string} msg
+   */
+  constructor(status, code, msg) {
+    super(msg);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+const IMAGE_EXT_MIME = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  bmp: 'image/bmp',
+  tif: 'image/tiff',
+  tiff: 'image/tiff',
+  heic: 'image/heic',
+};
+
+function sniffImageMime(buffer) {
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8) return 'image/jpeg';
+  if (buffer.length >= 8 && buffer.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') {
+    return 'image/png';
+  }
+  if (buffer.length >= 12 && buffer.subarray(0, 4).toString() === 'RIFF' && buffer.subarray(8, 12).toString() === 'WEBP') {
+    return 'image/webp';
+  }
+  if (buffer.length >= 4 && buffer.subarray(0, 3).toString() === 'GIF') return 'image/gif';
+  if (buffer.length >= 2 && buffer.subarray(0, 2).toString() === 'BM') return 'image/bmp';
+  return null;
+}
+
+function imageDataUrl(fileMeta) {
+  const ext = (fileMeta.filename.split('.').pop() || '').toLowerCase();
+  const mime =
+    sniffImageMime(fileMeta.buffer) ||
+    (fileMeta.mimetype?.startsWith('image/') ? fileMeta.mimetype : null) ||
+    IMAGE_EXT_MIME[ext] ||
+    'image/jpeg';
+  return `data:${mime};base64,${fileMeta.buffer.toString('base64')}`;
+}
+
+/**
+ * 把一条 additional_messages 的 content 转成 OpenAI 的 content。
+ * @returns {{ content: string | object[], text: string, images: { filename: string, buffer: Buffer }[] }}
+ */
+function convertContent(msg) {
+  const contentType = msg.content_type || 'text';
+  if (contentType !== 'object_string') {
+    const text = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content ?? '');
+    return { content: text, text, images: [] };
+  }
+  let parts = msg.content;
+  if (typeof parts === 'string') {
+    try {
+      parts = JSON.parse(parts);
+    } catch {
+      throw new ChatInputError(400, 4000, 'object_string content 不是合法 JSON 数组');
+    }
+  }
+  if (!Array.isArray(parts)) {
+    throw new ChatInputError(400, 4000, 'object_string content 必须是 JSON 数组');
+  }
+  const out = [];
+  const images = [];
+  const texts = [];
+  for (const part of parts) {
+    if (part?.type === 'text') {
+      texts.push(part.text ?? '');
+      out.push({ type: 'text', text: part.text ?? '' });
+    } else if (part?.type === 'image' || part?.type === 'file') {
+      if (part.file_id) {
+        const meta = getFile(part.file_id);
+        if (!meta) {
+          throw new ChatInputError(
+            404,
+            4004,
+            `file_id 不存在或已过期: ${part.file_id}`,
+          );
+        }
+        const isImage =
+          part.type === 'image' ||
+          meta.mimetype?.startsWith('image/') ||
+          sniffImageMime(meta.buffer);
+        if (!isImage) {
+          throw new ChatInputError(400, 4000, `file_id ${part.file_id} 不是图片，当前仅支持图片`);
+        }
+        images.push({ filename: meta.filename, buffer: meta.buffer });
+        out.push({ type: 'image_url', image_url: { url: imageDataUrl(meta) } });
+      } else if (part.file_url) {
+        out.push({ type: 'image_url', image_url: { url: part.file_url } });
+      } else {
+        throw new ChatInputError(400, 4000, `${part.type} 缺少 file_id 或 file_url`);
+      }
+    } else if (part?.type === 'audio') {
+      throw new ChatInputError(
+        400,
+        4000,
+        '该 bot 不支持 audio 输入，请改用口语批改 / 万能音频 bot',
+      );
+    } else {
+      throw new ChatInputError(400, 4000, `不支持的 object_string 类型: ${part?.type}`);
+    }
+  }
+  return { content: out, text: texts.join('\n'), images };
+}
+
+/**
+ * @param {object[]} additionalMessages
+ * @param {string | null} systemPrompt
+ * @returns {{ messages: object[], userText: string, images: { filename: string, buffer: Buffer }[] }}
+ */
+export function buildChatMessages(additionalMessages, systemPrompt) {
+  if (!Array.isArray(additionalMessages) || additionalMessages.length === 0) {
+    throw new ChatInputError(400, 4000, 'additional_messages 不能为空');
+  }
+  const messages = [];
+  if (systemPrompt) messages.push({ role: 'system', content: systemPrompt });
+  let userText = '';
+  const images = [];
+  for (const msg of additionalMessages) {
+    const role = msg?.role === 'assistant' ? 'assistant' : 'user';
+    const converted = convertContent(msg);
+    messages.push({ role, content: converted.content });
+    if (role === 'user') {
+      userText = converted.text;
+      images.push(...converted.images);
+    }
+  }
+  if (messages[messages.length - 1].role !== 'user') {
+    throw new ChatInputError(400, 4000, '最后一条 additional_messages 必须是 user');
+  }
+  return { messages, userText, images };
+}
+
+/**
+ * 固定 JSON 输出的 bot：去掉 Markdown 围栏 / 前后多余文字，保证 content 可直接 JSON.parse。
+ * 解析不了则原样返回，便于排查。
+ */
+export function normalizeAnswer(bot, text) {
+  if (bot.output !== 'json') return text;
+  try {
+    const parsed = parseJsonFromModel(text);
+    if (parsed && typeof parsed === 'object') return JSON.stringify(parsed);
+  } catch {
+    /* 保留原文 */
+  }
+  return text;
+}
+
+/**
+ * 调模型并返回规整后的答案。
+ * @param {{
+ *   bot: any,
+ *   messages: object[],
+ *   onDelta?: (t: string) => void,
+ * }} p
+ */
+export async function runTextChat({ bot, messages, onDelta }) {
+  const { fullText, usage } = await streamQwenChat({
+    model: bot.model,
+    messages,
+    enableThinking: bot.enable_thinking === true,
+    temperature: bot.temperature,
+    onDelta,
+  });
+  if (!fullText.trim()) throw new Error('模型返回为空');
+  return { content: normalizeAnswer(bot, fullText), usage };
+}
+
+export function mapUsage(usage) {
+  return {
+    token_count: usage?.total_tokens ?? 0,
+    input_count: usage?.prompt_tokens ?? 0,
+    output_count: usage?.completion_tokens ?? 0,
+  };
+}
+
+/** 请求落盘（异步任务不在 HTTP 请求生命周期内，需单独写）。 */
+export function logTextChat({ bot, botId, userText, images, answer, usage, error, startedAt }) {
+  try {
+    const parsed = (() => {
+      try {
+        return JSON.parse(answer);
+      } catch {
+        return answer;
+      }
+    })();
+    writeHomeworkSample({
+      kind: bot.prompt_file?.includes('image-homework')
+        ? 'image_homework'
+        : `text_chat_${bot.bot_id}`,
+      bot_id: botId,
+      user_text: userText,
+      answer: error ? { error } : parsed,
+      files: images,
+      usage: mapUsage(usage),
+      duration_ms: Date.now() - startedAt,
+    });
+  } catch (err) {
+    console.warn('[text-chat] 落盘失败:', err?.message || err);
+  }
+}
+
+// ---------- 异步任务（stream:false） ----------
+
+const JOB_TTL_MS = Number(process.env.QWEN_CHAT_JOB_TTL_MS || 3_600_000);
+/** @type {Map<string, any>} */
+const jobs = new Map();
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, job] of jobs) {
+    if (now - job.createdMs > JOB_TTL_MS) jobs.delete(id);
+  }
+}, 60_000).unref?.();
+
+export function getJob(chatId) {
+  return jobs.get(chatId) || null;
+}
+
+/**
+ * 创建并后台执行一次对话。
+ * @param {{ bot: any, botId: string, conversationId: string, messages: object[], userText: string, images: any[] }} p
+ */
+export function startJob(p) {
+  const chatId = genId('chat_');
+  const job = {
+    id: chatId,
+    conversation_id: p.conversationId,
+    bot_id: p.botId,
+    created_at: nowUnix(),
+    createdMs: Date.now(),
+    status: 'in_progress',
+    completed_at: null,
+    usage: mapUsage(null),
+    answer: null,
+    messageId: genId('msg_'),
+    last_error: null,
+  };
+  jobs.set(chatId, job);
+  const startedAt = Date.now();
+  runTextChat({ bot: p.bot, messages: p.messages })
+    .then(({ content, usage }) => {
+      job.answer = content;
+      job.usage = mapUsage(usage);
+      job.status = 'completed';
+      job.completed_at = nowUnix();
+      logTextChat({
+        bot: p.bot,
+        botId: p.botId,
+        userText: p.userText,
+        images: p.images,
+        answer: content,
+        usage,
+        startedAt,
+      });
+    })
+    .catch((err) => {
+      console.error('[text-chat job error]', p.botId, err);
+      job.status = 'failed';
+      job.completed_at = nowUnix();
+      job.last_error = { code: 5000, msg: err?.message || 'Qwen 调用失败' };
+      logTextChat({
+        bot: p.bot,
+        botId: p.botId,
+        userText: p.userText,
+        images: p.images,
+        answer: '',
+        error: job.last_error.msg,
+        startedAt,
+      });
+    });
+  return job;
+}
+
+export function chatView(job) {
+  const view = {
+    id: job.id,
+    conversation_id: job.conversation_id,
+    bot_id: job.bot_id,
+    created_at: job.created_at,
+    status: job.status,
+  };
+  if (job.status === 'completed') {
+    view.completed_at = job.completed_at;
+    view.usage = job.usage;
+  }
+  if (job.status === 'failed') {
+    view.failed_at = job.completed_at;
+    view.last_error = job.last_error;
+  }
+  return view;
+}
+
+export function answerMessages(job) {
+  if (job.status !== 'completed') return [];
+  return [
+    {
+      id: job.messageId,
+      conversation_id: job.conversation_id,
+      bot_id: job.bot_id,
+      chat_id: job.id,
+      role: 'assistant',
+      type: 'answer',
+      content_type: 'text',
+      content: job.answer,
+      created_at: job.created_at,
+      updated_at: job.completed_at,
+    },
+  ];
+}

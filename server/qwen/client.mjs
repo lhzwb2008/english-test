@@ -126,3 +126,65 @@ export async function completeQwenText(params) {
   const fullText = completion.choices?.[0]?.message?.content ?? '';
   return { fullText, usage: completion.usage ?? null };
 }
+
+const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
+
+/**
+ * 通用文本/图片对话（Qwen4 等），内部始终流式取回，避免思考模式下非流式长时间无响应。
+ * 只返回 content，不返回 reasoning_content。尚未产出任何内容时遇 429/5xx/网络错误重试 1 次。
+ * @param {{
+ *   model: string,
+ *   messages: import('openai').ChatCompletionMessageParam[],
+ *   enableThinking?: boolean,
+ *   temperature?: number,
+ *   maxTokens?: number,
+ *   timeoutMs?: number,
+ *   onDelta?: (text: string) => void,
+ * }} params
+ */
+export async function streamQwenChat(params) {
+  const openai = getClient();
+  const timeoutMs = Number(
+    params.timeoutMs || process.env.QWEN_TEXT_TIMEOUT_MS || 600_000,
+  );
+  const body = {
+    model: params.model,
+    messages: params.messages,
+    stream: true,
+    stream_options: { include_usage: true },
+    max_tokens: params.maxTokens || Number(process.env.QWEN_MAX_OUTPUT_TOKENS || 65_536),
+    enable_thinking: params.enableThinking === true,
+  };
+  if (typeof params.temperature === 'number') body.temperature = params.temperature;
+
+  for (let attempt = 0; ; attempt += 1) {
+    let fullText = '';
+    /** @type {import('openai').CompletionUsage | null} */
+    let usage = null;
+    try {
+      const stream = await openai.chat.completions.create(body, {
+        timeout: timeoutMs,
+        maxRetries: 0,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      for await (const chunk of stream) {
+        const delta = chunk.choices?.[0]?.delta?.content;
+        if (typeof delta === 'string' && delta) {
+          fullText += delta;
+          params.onDelta?.(delta);
+        }
+        if (chunk.usage) usage = chunk.usage;
+      }
+      return { fullText, usage };
+    } catch (err) {
+      const retryable =
+        !fullText &&
+        attempt === 0 &&
+        (err?.status === undefined || RETRYABLE_STATUS.has(err.status)) &&
+        err?.name !== 'TimeoutError';
+      if (!retryable) throw err;
+      console.warn('[qwen chat] 重试:', err?.message || err);
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+  }
+}

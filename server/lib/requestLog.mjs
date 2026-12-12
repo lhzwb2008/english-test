@@ -53,6 +53,8 @@ function shouldSkipPath(urlPath) {
   if (SKIP_EXACT.has(p)) return true;
   if (/^\/v1\/grammar\/video\/[^/]+\/file$/.test(p)) return true;
   if (p === '/v1/request-logs/ingest') return true;
+  // SDK createAndPoll 每 100ms 轮询一次，不记请求日志（结果由任务完成时单独落盘）
+  if (p === '/v3/chat/retrieve' || p === '/v3/chat/message/list') return true;
   return false;
 }
 
@@ -309,6 +311,8 @@ export function writeHomeworkSample(sample = {}) {
       bot_id: sample.bot_id || '',
       user_text: sample.user_text || '',
       answer: sample.answer ?? null,
+      ...(sample.usage ? { usage: sample.usage } : {}),
+      ...(sample.duration_ms != null ? { duration_ms: sample.duration_ms } : {}),
     },
     media,
   });
