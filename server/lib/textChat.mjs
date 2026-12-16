@@ -183,11 +183,70 @@ function isBlank(v) {
   return v == null || (typeof v === 'string' && !v.trim()) || (Array.isArray(v) && !v.length);
 }
 
+function lastUserText(messages) {
+  const msg = [...messages].reverse().find((m) => m.role === 'user');
+  if (!msg) return '';
+  if (typeof msg.content === 'string') return msg.content;
+  return (msg.content || [])
+    .filter((p) => p?.type === 'text')
+    .map((p) => p.text)
+    .join('\n');
+}
+
+const NO_ANSWER = /^(未作答|空白|未填|没写|无|none|null|n\/a|[-—_]+)$/i;
+
+function isUnanswered(v) {
+  if (isBlank(v)) return true;
+  const s = String(v).trim().replace(/^[（(]|[)）]$/g, '');
+  return NO_ANSWER.test(s) || s.includes('未作答');
+}
+
 /**
- * 图片批改：去掉模型凭空多出的「空壳题」（标答、学生答案、讲解全空，例如把 7 个小题的练习
- * 推测成 8、9 题）。只删三项全空的条目；必做空白题会带标答/讲解，不受影响。
+ * 解析作业要求里的「选做」范围，如 `选做 P34： 第2题`、`选做：P28:第5题`、`选做：P7:11题`。
+ * 只认带「题」字的大题号，避免把 `Unit11` 之类当成题号。
+ * @returns {{ page: number | null, nums: Set<number> }[]}
  */
-export function dropPhantomItems(bot, content) {
+export function parseOptionalScope(userText) {
+  const line = String(userText || '').match(/选做\s*[：:]?([^\n]*)/)?.[1];
+  if (!line) return [];
+  const seg = line.split('正确答案')[0];
+  const scopes = [];
+  const marks = [...seg.matchAll(/P\s*(\d+)/gi)];
+  const parts = marks.length
+    ? marks.map((m, i) => ({
+        page: Number(m[1]),
+        text: seg.slice(m.index + m[0].length, marks[i + 1]?.index ?? seg.length),
+      }))
+    : [{ page: null, text: seg }];
+  for (const { page, text } of parts) {
+    const nums = new Set();
+    for (const g of text.matchAll(/第?\s*([\d\s、,，/\-–~～到至和及]+?)\s*题/g)) {
+      for (const r of g[1].matchAll(/(\d+)(?:\s*[-–~～到至]\s*(\d+))?/g)) {
+        const a = Number(r[1]);
+        const b = r[2] ? Number(r[2]) : a;
+        for (let n = a; n <= Math.min(b, a + 30); n += 1) nums.add(n);
+      }
+    }
+    if (nums.size) scopes.push({ page, nums });
+  }
+  return scopes;
+}
+
+function isOptionalItem(id, scopes) {
+  const m = String(id || '').match(/^P(\d+)-(\d+)(?:\D|$)/i);
+  if (!m) return false;
+  const page = Number(m[1]);
+  const big = Number(m[2]);
+  return scopes.some((s) => (s.page === null || s.page === page) && s.nums.has(big));
+}
+
+/**
+ * 图片批改输出兜底：
+ * - 去掉模型凭空多出的「空壳题」（标答、学生答案、讲解全空，例如把 7 个小题推测成 8、9 题）；
+ * - 去掉「选做且学生未作答」的空（规则是选做不做不算错，模型偶尔仍判错输出）。
+ * 必做空白题不受影响。
+ */
+export function cleanHomeworkItems(bot, content, userText = '') {
   if (!bot.prompt_file?.includes('image-homework')) return content;
   let obj;
   try {
@@ -196,14 +255,23 @@ export function dropPhantomItems(bot, content) {
     return content;
   }
   if (!obj || !Array.isArray(obj.items)) return content;
-  const kept = obj.items.filter(
-    (it) =>
-      !it ||
-      typeof it !== 'object' ||
-      !(isBlank(it.standard_answer) && isBlank(it.student_answer) && isBlank(it.explanation_zh)),
-  );
+  const optional = parseOptionalScope(userText);
+  let phantom = 0;
+  let skipped = 0;
+  const kept = obj.items.filter((it) => {
+    if (!it || typeof it !== 'object') return true;
+    if (isBlank(it.standard_answer) && isBlank(it.student_answer) && isBlank(it.explanation_zh)) {
+      phantom += 1;
+      return false;
+    }
+    if (it.is_correct !== true && isUnanswered(it.student_answer) && isOptionalItem(it.id, optional)) {
+      skipped += 1;
+      return false;
+    }
+    return true;
+  });
   if (kept.length === obj.items.length) return content;
-  console.warn(`[text-chat] ${bot.bot_id} 丢弃 ${obj.items.length - kept.length} 个空壳题`);
+  console.warn(`[text-chat] ${bot.bot_id} 丢弃空壳题 ${phantom} 个、选做未作答 ${skipped} 个`);
   obj.items = kept;
   return JSON.stringify(obj);
 }
@@ -261,7 +329,7 @@ export async function runTextChat({ bot, messages: rawMessages, onDelta }) {
         total_tokens: (totalUsage?.total_tokens ?? 0) + (usage.total_tokens ?? 0),
       };
     }
-    const content = dropPhantomItems(bot, normalizeAnswer(bot, fullText));
+    const content = cleanHomeworkItems(bot, normalizeAnswer(bot, fullText), lastUserText(messages));
     last = content;
     const problem = missingFields(bot, content);
     if (!problem) return { content, usage: totalUsage };
