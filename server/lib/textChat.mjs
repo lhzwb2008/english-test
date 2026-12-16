@@ -167,6 +167,35 @@ export function normalizeAnswer(bot, text) {
   return text;
 }
 
+function isBlank(v) {
+  return v == null || (typeof v === 'string' && !v.trim()) || (Array.isArray(v) && !v.length);
+}
+
+/**
+ * 图片批改：去掉模型凭空多出的「空壳题」（标答、学生答案、讲解全空，例如把 7 个小题的练习
+ * 推测成 8、9 题）。只删三项全空的条目；必做空白题会带标答/讲解，不受影响。
+ */
+export function dropPhantomItems(bot, content) {
+  if (!bot.prompt_file?.includes('image-homework')) return content;
+  let obj;
+  try {
+    obj = JSON.parse(content);
+  } catch {
+    return content;
+  }
+  if (!obj || !Array.isArray(obj.items)) return content;
+  const kept = obj.items.filter(
+    (it) =>
+      !it ||
+      typeof it !== 'object' ||
+      !(isBlank(it.standard_answer) && isBlank(it.student_answer) && isBlank(it.explanation_zh)),
+  );
+  if (kept.length === obj.items.length) return content;
+  console.warn(`[text-chat] ${bot.bot_id} 丢弃 ${obj.items.length - kept.length} 个空壳题`);
+  obj.items = kept;
+  return JSON.stringify(obj);
+}
+
 /**
  * 检查固定 JSON 输出是否缺必填字段（模型偶发写完前半截就结束，如讲解漏掉 tts_script_zh）。
  * @returns {string | null} 缺失说明；通过返回 null
@@ -219,7 +248,7 @@ export async function runTextChat({ bot, messages, onDelta }) {
         total_tokens: (totalUsage?.total_tokens ?? 0) + (usage.total_tokens ?? 0),
       };
     }
-    const content = normalizeAnswer(bot, fullText);
+    const content = dropPhantomItems(bot, normalizeAnswer(bot, fullText));
     last = content;
     const problem = missingFields(bot, content);
     if (!problem) return { content, usage: totalUsage };
