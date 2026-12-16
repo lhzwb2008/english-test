@@ -429,6 +429,7 @@ Exercise 1
 
 ```json
 {
+  "scope_check_zh": "string，**必须第一个输出**，写完再写其它字段。格式：『必做：P34-1；选做：P34-2；选做已作答：无；选做空白（不进 items）：P34-2-1、P34-2-2、P34-2-3』。之后的 items 必须与此一致：列在「选做空白」里的空一条都不能出现",
   "image_summary_zh": "string，本页题型与内容概述（中文）",
   "passages": [
     {

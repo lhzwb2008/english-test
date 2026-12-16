@@ -98,8 +98,17 @@ export async function autoOrient(buffer) {
   return { buffer: await runFfmpeg(buffer, ROTATE_FILTER[deg]), rotated: deg };
 }
 
+async function loadImage(url) {
+  const m = url.match(/^data:image\/[\w+.-]+;base64,(.+)$/);
+  if (m) return Buffer.from(m[1], 'base64');
+  const res = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+  if (!res.ok) throw new Error(`下载图片失败 HTTP ${res.status}`);
+  return Buffer.from(await res.arrayBuffer());
+}
+
 /**
- * 把 messages 里 data URL 形式的图片逐张转正（并行）。任何一步失败都保留原图。
+ * 把 messages 里的图片（data URL 或 http(s) 链接）逐张转正（并行）。
+ * 需要旋转时改为 data URL；任何一步失败都保留原图。
  * @param {object[]} messages OpenAI 格式
  * @returns {Promise<object[]>}
  */
@@ -109,11 +118,11 @@ export async function orientMessageImages(messages) {
     if (!Array.isArray(msg.content)) return msg;
     const content = msg.content.map((part) => {
       const url = part?.type === 'image_url' ? part.image_url?.url : null;
-      const m = typeof url === 'string' && url.match(/^data:image\/[\w+.-]+;base64,(.+)$/);
-      if (!m) return part;
+      if (typeof url !== 'string' || !/^(data:image\/|https?:\/\/)/.test(url)) return part;
       const copy = { ...part, image_url: { ...part.image_url } };
       tasks.push(
-        autoOrient(Buffer.from(m[1], 'base64'))
+        loadImage(url)
+          .then(autoOrient)
           .then(({ buffer, rotated }) => {
             if (!rotated) return;
             copy.image_url.url = `data:image/jpeg;base64,${buffer.toString('base64')}`;
