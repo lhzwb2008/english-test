@@ -8,6 +8,7 @@
 import { streamQwenChat } from '../qwen/client.mjs';
 import { getFile } from './fileStore.mjs';
 import { genId, nowUnix } from './ids.mjs';
+import { orientMessageImages } from './imageOrient.mjs';
 import { parseJsonFromModel } from './jsonParse.mjs';
 import { writeHomeworkSample } from './requestLog.mjs';
 
@@ -159,7 +160,18 @@ export function buildChatMessages(additionalMessages, systemPrompt) {
 export function normalizeAnswer(bot, text) {
   if (bot.output !== 'json') return text;
   try {
-    const parsed = parseJsonFromModel(text);
+    let parsed = parseJsonFromModel(text);
+    // 部分模型（如 qwen4-max）会把顶层对象包成 [ {...} ]
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === 1 &&
+      parsed[0] &&
+      typeof parsed[0] === 'object' &&
+      !Array.isArray(parsed[0]) &&
+      !('id' in parsed[0])
+    ) {
+      parsed = parsed[0];
+    }
     if (parsed && typeof parsed === 'object') return JSON.stringify(parsed);
   } catch {
     /* 保留原文 */
@@ -226,7 +238,8 @@ function missingFields(bot, content) {
  *   onDelta?: (t: string) => void,
  * }} p
  */
-export async function runTextChat({ bot, messages, onDelta }) {
+export async function runTextChat({ bot, messages: rawMessages, onDelta }) {
+  const messages = bot.auto_orient ? await orientMessageImages(rawMessages) : rawMessages;
   let totalUsage = null;
   let last = null;
   const maxTry = Array.isArray(bot.required_fields) && bot.required_fields.length ? 2 : 1;
