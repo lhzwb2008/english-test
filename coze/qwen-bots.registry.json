@@ -3,7 +3,7 @@
     "QWEN_ORAL_MODEL": "qwen3.8-omni-flash",
     "QWEN_UNIVERSAL_MODEL": "qwen3.8-omni-flash",
     "QWEN_PLAN_MODEL": "qwen4-35b-a3b",
-    "QWEN_IMAGE_MODEL": "qwen4-35b-a3b",
+    "QWEN_IMAGE_MODEL": "qwen4-max",
     "QWEN_KNOWLEDGE_MODEL": "qwen4-35b-a3b",
     "QWEN_UNIVERSAL_TEXT_MODEL": "qwen4-35b-a3b"
   },
